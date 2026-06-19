@@ -502,3 +502,144 @@ if (formulaSelect && formulaForm && formulaResult) {
   });
   renderFormulaFields();
 }
+
+const graphForm = document.querySelector("#graph-form");
+const equationList = document.querySelector("#equation-list");
+const graphCanvas = document.querySelector("#graph-canvas");
+const graphMessage = document.querySelector("#graph-message");
+const addEquationButton = document.querySelector("#add-equation");
+const xMinInput = document.querySelector("#x-min");
+const xMaxInput = document.querySelector("#x-max");
+let graphChart = null;
+
+const graphColors = ["#dfff42", "#7dd3fc", "#f0abfc", "#fdba74", "#86efac"];
+const defaultEquations = ["x^2", "sin(x)"];
+
+function addEquationField(value = "") {
+  if (!equationList) return;
+  const index = equationList.children.length;
+  const row = document.createElement("label");
+  row.className = "equation-row";
+  row.innerHTML = `
+    <span style="--equation-color: ${graphColors[index % graphColors.length]}">y =</span>
+    <input name="equation" type="text" value="${value}" placeholder="Enter equation in x" autocomplete="off" />
+    <button type="button" aria-label="Remove equation">×</button>`;
+  row.querySelector("button").addEventListener("click", () => {
+    row.remove();
+    drawGraph();
+  });
+  equationList.append(row);
+}
+
+function normalizeEquation(equation) {
+  return equation
+    .trim()
+    .replace(/^y\s*=/i, "")
+    .replace(/π/g, "pi")
+    .replace(/\^/g, "**")
+    .replace(/\b(sin|cos|tan|log|ln|sqrt|abs|exp)\s*\(/gi, (match, fn) => {
+      const map = { log: "log10", ln: "log" };
+      return `Math.${map[fn.toLowerCase()] || fn.toLowerCase()}(`;
+    })
+    .replace(/\bpi\b/gi, "Math.PI")
+    .replace(/\be\b/g, "Math.E");
+}
+
+function compileEquation(equation) {
+  const expression = normalizeEquation(equation);
+  if (!expression || /[^-+*/().,\d\sxMathPIEalogbcprttnqsu]/i.test(expression)) {
+    throw new Error("Unsupported characters in equation.");
+  }
+  return Function("x", `"use strict"; return ${expression};`);
+}
+
+function buildGraphData(equations, xMin, xMax) {
+  const pointCount = 241;
+  const step = (xMax - xMin) / (pointCount - 1);
+  return equations.map((equation, index) => {
+    const evaluate = compileEquation(equation);
+    const data = Array.from({ length: pointCount }, (_, pointIndex) => {
+      const x = xMin + step * pointIndex;
+      const y = evaluate(x);
+      return Number.isFinite(y) ? { x, y } : { x, y: null };
+    });
+    return {
+      label: `y = ${equation}`,
+      data,
+      borderColor: graphColors[index % graphColors.length],
+      backgroundColor: graphColors[index % graphColors.length],
+      borderWidth: 3,
+      pointRadius: 0,
+      tension: 0.18,
+      spanGaps: false,
+    };
+  });
+}
+
+function drawGraph(event) {
+  if (event) event.preventDefault();
+  if (!graphCanvas || !graphForm || !window.Chart) return;
+
+  const equationInputs = graphForm.querySelectorAll('input[name="equation"]');
+  const equations = Array.from(equationInputs)
+    .map((input) => input.value.trim())
+    .filter(Boolean);
+  const xMin = Number(xMinInput.value);
+  const xMax = Number(xMaxInput.value);
+
+  try {
+    if (!equations.length) throw new Error("Add at least one equation to graph.");
+    if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMin >= xMax) {
+      throw new Error("Enter a valid x range where the minimum is less than the maximum.");
+    }
+
+    const datasets = buildGraphData(equations, xMin, xMax);
+    if (graphChart) graphChart.destroy();
+    graphChart = new Chart(graphCanvas, {
+      type: "line",
+      data: { datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        parsing: false,
+        interaction: { intersect: false, mode: "nearest" },
+        plugins: {
+          legend: { labels: { color: "#f6f5ef", boxWidth: 12, font: { family: "DM Sans" } } },
+          tooltip: {
+            callbacks: {
+              label(context) {
+                const { x, y } = context.raw;
+                return `${context.dataset.label}: (${formatFormulaNumber(x)}, ${formatFormulaNumber(y)})`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            type: "linear",
+            min: xMin,
+            max: xMax,
+            grid: { color: "rgba(246, 245, 239, 0.12)" },
+            ticks: { color: "#d9dbd2" },
+            title: { display: true, text: "x", color: "#d9dbd2" },
+          },
+          y: {
+            grid: { color: "rgba(246, 245, 239, 0.12)" },
+            ticks: { color: "#d9dbd2" },
+            title: { display: true, text: "y", color: "#d9dbd2" },
+          },
+        },
+      },
+    });
+    graphMessage.innerHTML = `Graphing ${equations.length} equation${equations.length === 1 ? "" : "s"} from x = ${formatFormulaNumber(xMin)} to ${formatFormulaNumber(xMax)}.`;
+  } catch (error) {
+    graphMessage.textContent = error.message;
+  }
+}
+
+if (graphForm && equationList) {
+  defaultEquations.forEach(addEquationField);
+  addEquationButton.addEventListener("click", () => addEquationField());
+  graphForm.addEventListener("submit", drawGraph);
+  window.addEventListener("load", drawGraph);
+}
